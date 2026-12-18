@@ -1,0 +1,228 @@
+body:has(.insureai-summary) {
+  --report-ink: #222a29;
+  --report-muted: #545c59;
+  --report-paper: #fffdf9;
+  --report-line: #dbe0da;
+  --report-track: #d6ddd7;
+  margin: 0 auto;
+  padding: 30px clamp(16px, 4vw, 48px) 44px;
+  max-width: 1220px;
+  min-width: 0;
+  background: #eef0eb;
+  color: var(--report-ink);
+  font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+
+body:has(.insureai-summary) > #title,
+body:has(.insureai-summary) > #title + p,
+.summary__data:has(.insureai-summary) > h2 {
+  display: none;
+}
+
+body:has(.insureai-summary):has(> #results-table) {
+  display: flex;
+  flex-direction: column;
+}
+
+body:has(.insureai-summary) > #environment-header,
+body:has(.insureai-summary) > #environment {
+  order: 1;
+}
+
+.insureai-summary {
+  margin-bottom: 24px;
+}
+
+.insureai-summary *,
+.insureai-summary *::before {
+  box-sizing: border-box;
+}
+
+.insureai-summary h1,
+.insureai-summary h2,
+.insureai-summary h3,
+.insureai-summary p {
+  margin: 0;
+  color: inherit;
+}
+
+.report-header {
+  margin-bottom: 22px;
+}
+
+.report-header h1 {
+  margin-bottom: 5px;
+  font-size: clamp(2rem, 4.5vw, 3rem);
+  line-height: 1.13;
+  font-weight: 750;
+  letter-spacing: -.045em;
+}
+
+.insureai-summary .report-header p,
+.report-card > p:not(.report-value, .report-type-value),
+.insureai-summary .report-meta {
+  color: var(--report-muted);
+}
+
+.report-metrics,
+.report-types {
+  display: grid;
+  gap: 14px;
+}
+
+.report-metrics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.report-types {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.report-card {
+  padding: 20px;
+  background: var(--report-paper);
+  border: 1px solid var(--report-line);
+  border-radius: 14px;
+  box-shadow: 0 2px 6px #25352f0a;
+}
+
+.report-metrics .report-card {
+  min-height: 196px;
+  border-top: 3px solid var(--accent);
+}
+
+.report-pass { --accent: #366458; }
+.report-coverage { --accent: #455a78; }
+.report-status { --accent: #76576a; }
+
+.report-card h2,
+.report-card h3 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.report-card .report-value {
+  margin: 9px 0 5px;
+  font-size: clamp(2.15rem, 4.3vw, 3rem);
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -.045em;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-card .report-unavailable {
+  font-size: 1.65rem;
+}
+
+.report-card progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  margin: 11px 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--report-track);
+  color: #366458;
+}
+
+.report-card progress::-webkit-progress-bar { background: var(--report-track); border-radius: inherit; }
+.report-card progress::-webkit-progress-value { background: #366458; border-radius: inherit; }
+.report-card progress::-moz-progress-bar { background: #366458; border-radius: inherit; }
+.report-card .report-link { margin-top: 8px; }
+.insureai-summary a { color: #31594f; text-underline-offset: .17em; }
+
+.report-outcomes {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  align-items: center;
+  gap: 13px;
+  margin-top: 14px;
+}
+
+.report-donut {
+  display: grid;
+  place-items: center;
+  width: 100px;
+  aspect-ratio: 1;
+  padding: 10px;
+  border-radius: 50%;
+  background: var(--outcome-ring);
+}
+
+.report-donut > div {
+  display: grid;
+  place-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--report-paper);
+  text-align: center;
+}
+
+.report-donut strong {
+  font-size: 23px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-donut small {
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--report-muted);
+}
+
+.report-legend {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.report-legend > div { display: flex; justify-content: space-between; gap: 7px; }
+.report-legend dt { display: flex; align-items: center; gap: 6px; }
+.report-legend dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.report-dot { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--outcome); }
+
+.report-classification { margin-top: 26px; }
+.report-classification > h2 { margin-bottom: 10px; font-size: 20px; }
+.report-card .report-type-value { margin: 6px 0 4px; font-size: 25px; font-weight: 720; }
+.insureai-summary .report-meta { margin-top: 12px; font-size: 13px; }
+
+.report-details {
+  margin-top: 18px;
+  padding: 12px 16px;
+  background: var(--report-paper);
+  border: 1px solid var(--report-line);
+  border-radius: 10px;
+}
+
+.report-details summary { cursor: pointer; font-weight: 650; }
+.report-table { overflow-x: auto; }
+.report-table table { width: 100%; margin-top: 10px; border-collapse: collapse; color: inherit; font-size: 13px; }
+.report-table :is(th, td) { padding: 6px 10px; border: 0; border-bottom: 1px solid var(--report-line); text-align: left; }
+.report-table tbody th { font-weight: 400; }
+
+.report-results-title {
+  margin: 0 0 6px;
+  color: var(--report-ink);
+  font-size: 20px;
+}
+
+body:has(.insureai-summary) > #results-table {
+  background: var(--report-paper);
+  color: var(--report-muted);
+}
+
+@media (max-width: 920px) {
+  .report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .report-status { grid-column: 1 / -1; }
+  .report-metrics .report-status { min-height: 0; }
+}
+
+@media (max-width: 600px) {
+  .report-metrics,
+  .report-types { grid-template-columns: 1fr; }
+  .report-metrics .report-card { min-height: 0; }
+  .report-card { padding: 16px; }
+}
