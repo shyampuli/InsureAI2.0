@@ -510,6 +510,12 @@ Bulbul v4 Flash's documented language-code list does not include French. InsureA
 
 The frontend is an original InsureAI design inspired by common enterprise health-insurance UX patterns: strong hero section, trust/benefit messaging, clear policy hierarchy, support-oriented CTAs and a prominent conversational assistant. It does not reproduce Tata AIG branding, logos, proprietary copy or assets.
 
+## Langfuse tracing
+
+Set `LANGFUSE_ENABLED=true`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and `LANGFUSE_BASE_URL` in `backend/.env`, then restart the API. Use the URL for your Langfuse region or self-hosted instance. The backend uses Langfuse Python SDK 5.3.0 and flushes pending traces on shutdown.
+
+Each `/api/query` call creates one `answer-insurance-question` trace with nested intent, retrieval, composition, and optional NVIDIA generation observations. The response `trace_id` is the Langfuse trace ID when tracing is enabled; `request_id` remains available for local log correlation. The generation records the model and token counts when the provider returns usage. Traces use a pseudonymous user ID and include only lengths, intent, language, record counts, and timing. Customer questions, answers, policy data, and credentials are not exported to Langfuse.
+
 ## Running Tests
 
 Tests are developer-only and are not exposed through the customer application. From the `backend` directory run:
