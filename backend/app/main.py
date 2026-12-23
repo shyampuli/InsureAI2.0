@@ -1,12 +1,13 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from contextlib import asynccontextmanager
 
 from app.api.routes import router
 from app.config import settings
 from app.db.session import Base, engine
 from app.db.seed import seed_database
-from app.services.observability import create_request_id
+from app.services.observability import create_request_id, observability
 
 
 # ============================================================================
@@ -23,6 +24,12 @@ seed_database()
 # APPLICATION
 # ============================================================================
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    observability.shutdown()
+
+
 app = FastAPI(
     title=settings.APP_NAME,
     version="1.0.0",
@@ -30,6 +37,7 @@ app = FastAPI(
         "Enterprise-style AI Insurance "
         "Customer Service Assistant"
     ),
+    lifespan=lifespan,
 )
 
 

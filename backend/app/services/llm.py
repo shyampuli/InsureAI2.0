@@ -3,6 +3,7 @@ from typing import Any
 
 from app.config import settings
 from app.services.http_client import create_http_client
+from app.services.observability import observability
 
 logger = logging.getLogger("insureai.llm")
 
@@ -18,15 +19,32 @@ def call_nvidia(system_prompt: str, user_prompt: str) -> str | None:
         from openai import OpenAI
         http_client = create_http_client(timeout=45.0)
         client = OpenAI(api_key=settings.NVIDIA_API_KEY, base_url=settings.NVIDIA_BASE_URL, http_client=http_client)
-        response = client.chat.completions.create(
+        with observability.step(
+            "generate-grounded-answer",
+            as_type="generation",
             model=settings.NVIDIA_MODEL,
-            messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-            temperature=0.1,
-            max_tokens=700,
-        )
-        if not response.choices or not response.choices[0].message.content:
-            return None
-        return response.choices[0].message.content.strip()
+            model_parameters={"temperature": 0.1, "max_tokens": 700},
+            input={"system_prompt_length": len(system_prompt), "user_prompt_length": len(user_prompt)},
+        ) as generation:
+            response = client.chat.completions.create(
+                model=settings.NVIDIA_MODEL,
+                messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+                temperature=0.1,
+                max_tokens=700,
+            )
+            answer = response.choices[0].message.content.strip() if response.choices and response.choices[0].message.content else None
+            if generation is not None:
+                usage = getattr(response, "usage", None)
+                details = (
+                    {"input_tokens": usage.prompt_tokens, "output_tokens": usage.completion_tokens}
+                    if usage is not None else None
+                )
+                observability.update(generation,
+                    output={"answer_length": len(answer or ""), "has_answer": bool(answer)},
+                    usage_details=details,
+                    metadata={"finish_reason": response.choices[0].finish_reason if response.choices else None},
+                )
+            return answer
     except Exception as exc:
         logger.warning("[NVIDIA] grounded response unavailable: %s", exc)
         return None

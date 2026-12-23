@@ -20,7 +20,7 @@ from app.services.guardrails import (
     validate_output,
 )
 from app.services.intent import detect_intent, detect_language
-from app.services.observability import log_insurance_query
+from app.services.observability import log_insurance_query, observability
 from app.services.query_engine import query_engine
 from app.services.response import generate_response
 from app.services.security_events import log_security_event
@@ -76,6 +76,18 @@ async def insurance_query(
     customer: Customer = Depends(get_current_customer),
 ):
     request_id = getattr(request.state, "request_id", None) or f"REQ-{uuid.uuid4().hex[:10].upper()}"
+    with observability.trace_query(request_id, customer.customer_number, len(payload.question)) as trace:
+        result = await _insurance_query_impl(payload, request_id, db, customer)
+        if trace is not None:
+            observability.update(trace,
+                output={"intent": result["intent"], "language": result["language"], "answer_length": len(result["answer"])},
+                metadata={"latency_ms": result["latency_ms"], "security": "allowed"},
+            )
+            result["trace_id"] = getattr(trace, "trace_id", request_id)
+        return result
+
+
+async def _insurance_query_impl(payload: QueryRequest, request_id: str, db: Session, customer: Customer):
     start_time = time.perf_counter()
     validation = validate_input(payload.question, payload.language)
     if not validation["allowed"]:
@@ -93,12 +105,21 @@ async def insurance_query(
         log_security_event("CONTENT_SAFETY_BLOCKED", customer.customer_number, {"request_id": request_id, "category": safety.get("category")})
         raise HTTPException(status_code=400, detail="The request was blocked by the security layer.")
 
-    language = detect_language(question, payload.language)
-    intent = detect_intent(question, language)
+    with observability.step("classify-intent", input={"question_length": len(question)}) as classification:
+        language = detect_language(question, payload.language)
+        intent = detect_intent(question, language)
+        if classification is not None:
+            observability.update(classification, output={"intent": intent, "language": language})
 
     try:
-        data = HANDLERS[intent](db, customer.id) if intent in HANDLERS else None
-        response = generate_response(question, intent, data, language)
+        with observability.step("retrieve-customer-records", as_type="retriever", input={"intent": intent}) as retrieval:
+            data = HANDLERS[intent](db, customer.id) if intent in HANDLERS else None
+            if retrieval is not None:
+                observability.update(retrieval, output={"records_found": len(data) if isinstance(data, list) else int(data is not None)})
+        with observability.step("compose-answer", input={"intent": intent, "language": language}) as composition:
+            response = generate_response(question, intent, data, language)
+            if composition is not None:
+                observability.update(composition, output={"answer_length": len(response["answer"])})
         output_check = validate_output(response["answer"], customer.customer_number, response.get("structured"))
         if not output_check["safe"]:
             log_security_event("OUTPUT_GUARDRAIL_BLOCKED", customer.customer_number, {"request_id": request_id, "code": output_check["code"]})
@@ -462,7 +483,7 @@ async def system_status(db: Session = Depends(get_db)):
         "speech_to_text_mode": "transcribe",
         "speech_to_text_limit_seconds": 30,
         "speech_to_speech": {"provider": "Sarvam Bulbul v4 Flash", "status": "configured" if voice_service.configured else "browser fallback"},
-        "observability": {"provider": "Langfuse", "status": "enabled" if settings.LANGFUSE_ENABLED else "disabled"},
+        "observability": {"provider": "Langfuse", "status": "enabled" if observability.enabled else "disabled"},
         "security": security_health(),
         "supported_languages": ["English", "Hindi", "Telugu", "Tamil", "French"],
     }
