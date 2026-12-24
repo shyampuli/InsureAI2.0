@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { createFrenchSpeechRecognition } from "./voice.js";
+import { createFrenchSpeechRecognition, playStreamedAudio } from "./voice.js";
 
 const LANGUAGES = [
   { code: "en", name: "English", speech: "en-IN" },
@@ -440,6 +440,8 @@ function App() {
     useRef(null);
 
   const browserRecognition = useRef(null);
+  const turnInFlight = useRef(false);
+  const microphoneStarting = useRef(false);
 
   const audioChunks =
     useRef([]);
@@ -607,9 +609,14 @@ function App() {
     answer,
     lang
   ) {
+    if (lang === "fr") {
+      speakBrowser(answer, lang);
+      return;
+    }
+
     try {
       const response = await fetch(
-        "/api/voice/synthesize",
+        "/api/voice/synthesize/stream",
         {
           method: "POST",
 
@@ -624,12 +631,17 @@ function App() {
           body: JSON.stringify({
             text: answer,
             language: lang,
+            audio_format: "mp3",
           }),
         }
       );
 
-      const data =
-        await response.json();
+      if (response.ok && response.headers.get("content-type")?.startsWith("audio/mpeg")) {
+        await playStreamedAudio(response);
+        return;
+      }
+
+      const data = await response.json();
 
       if (!response.ok) {
         throw new Error(
@@ -671,13 +683,14 @@ function App() {
     const cleaned =
       questionText.trim();
 
-    if (!cleaned || loading) {
+    if (!cleaned || turnInFlight.current || (!fromVoice && (recording || microphoneStarting.current || mediaRecorder.current || browserRecognition.current))) {
       return;
     }
 
     const requestLanguage =
       forcedLanguage || language;
 
+    turnInFlight.current = true;
     setLoading(true);
     setQuestion("");
 
@@ -774,13 +787,14 @@ function App() {
       );
 
     } finally {
+      turnInFlight.current = false;
       setLoading(false);
     }
   }
 
 
   async function startRecording() {
-    if (recording || browserRecognition.current) {
+    if (recording || browserRecognition.current || mediaRecorder.current || microphoneStarting.current || turnInFlight.current) {
       return;
     }
 
@@ -800,10 +814,11 @@ function App() {
           }
           submitVoiceTranscript(transcript, language);
         });
-        recognition.start();
         browserRecognition.current = recognition;
+        recognition.start();
         startRecordingTimer();
       } catch (error) {
+        browserRecognition.current = null;
         alert(error.message || "French dictation could not be started.");
       }
       return;
@@ -820,6 +835,7 @@ function App() {
       return;
     }
 
+    microphoneStarting.current = true;
     try {
       const stream =
         await navigator.mediaDevices.getUserMedia(
@@ -898,6 +914,8 @@ function App() {
       alert(
         "Microphone permission was denied or unavailable."
       );
+    } finally {
+      microphoneStarting.current = false;
     }
   }
 
@@ -952,6 +970,8 @@ function App() {
   async function transcribe(
     audioBlob
   ) {
+    if (turnInFlight.current) return;
+    turnInFlight.current = true;
     setLoading(true);
 
     try {
@@ -1036,9 +1056,8 @@ function App() {
        *   ↓
        * Optional TTS
        */
-      setLoading(false);
-
-      await submitVoiceTranscript(data.text, language);
+      turnInFlight.current = false;
+      await submitVoiceTranscript(data.text, data.language || language);
 
     } catch (error) {
       console.error(
@@ -1052,6 +1071,7 @@ function App() {
       );
 
     } finally {
+      turnInFlight.current = false;
       setLoading(false);
     }
   }
@@ -2337,6 +2357,7 @@ function App() {
                         ? "mic-button recording"
                         : "mic-button"
                     }
+                    disabled={loading && !recording}
                     onClick={
                       recording
                         ? stopRecording

@@ -1,12 +1,16 @@
 import json
+import os
+import ssl
 import sys
 import types
 from contextlib import nullcontext
 from types import SimpleNamespace
+from pathlib import Path
 
 import pytest
 
-from app.services.observability import observability
+from app.services.observability import Observability, _OTEL_TRACE_CERTIFICATE, _trusted_context, observability
+from app.config import settings
 from app.services import llm
 
 
@@ -117,3 +121,60 @@ def test_generation_records_model_and_usage_without_prompt_or_answer(monkeypatch
     assert "Private system prompt" not in exported
     assert "Private customer question" not in exported
     assert "Private answer" not in exported
+
+
+def test_langfuse_rest_and_exporter_use_verified_trusted_certificates(monkeypatch):
+    monkeypatch.setattr(settings, "LANGFUSE_ENABLED", True)
+    monkeypatch.setattr(settings, "LANGFUSE_PUBLIC_KEY", "test-public")
+    monkeypatch.setattr(settings, "LANGFUSE_SECRET_KEY", "test-secret")
+    monkeypatch.delenv(_OTEL_TRACE_CERTIFICATE, raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_CERTIFICATE", raising=False)
+    captured = {}
+
+    class FakeLangfuse:
+        def __init__(self, **kwargs):
+            captured["client"] = kwargs["httpx_client"]
+            captured["bundle"] = Path(os.environ[_OTEL_TRACE_CERTIFICATE])
+            assert "-----BEGIN CERTIFICATE-----" in captured["bundle"].read_text(encoding="ascii")
+            assert "PRIVATE KEY" not in captured["bundle"].read_text(encoding="ascii")
+
+        def shutdown(self):
+            assert captured["bundle"].exists(), "Trust bundle must survive until export shutdown"
+
+    monkeypatch.setattr("langfuse.Langfuse", FakeLangfuse)
+    instance = Observability()
+    try:
+        assert instance.enabled
+        assert _OTEL_TRACE_CERTIFICATE not in os.environ
+        context = _trusted_context()
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname
+    finally:
+        instance.shutdown()
+    assert captured["client"].is_closed
+    assert not captured["bundle"].exists()
+
+
+def test_explicit_exporter_certificate_is_preserved(monkeypatch):
+    import certifi
+
+    monkeypatch.setattr(settings, "LANGFUSE_ENABLED", True)
+    monkeypatch.setattr(settings, "LANGFUSE_PUBLIC_KEY", "test-public")
+    monkeypatch.setattr(settings, "LANGFUSE_SECRET_KEY", "test-secret")
+    monkeypatch.setenv(_OTEL_TRACE_CERTIFICATE, certifi.where())
+
+    class FakeLangfuse:
+        def __init__(self, **kwargs):
+            assert os.environ[_OTEL_TRACE_CERTIFICATE] == certifi.where()
+
+        def shutdown(self):
+            pass
+
+    monkeypatch.setattr("langfuse.Langfuse", FakeLangfuse)
+    instance = Observability()
+    try:
+        assert instance.enabled
+        assert instance._trust_bundle is None
+        assert os.environ[_OTEL_TRACE_CERTIFICATE] == certifi.where()
+    finally:
+        instance.shutdown()

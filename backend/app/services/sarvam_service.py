@@ -15,9 +15,10 @@ import time
 from typing import Optional
 
 from app.config import settings
-from app.services.http_client import create_http_client
+from app.services.http_client import pooled_http_client as create_http_client
 import httpx
 from app.services.languages import normalize_language
+from app.services.intent import detect_language
 
 logger = logging.getLogger("insureai.sarvam")
 
@@ -209,7 +210,12 @@ class SarvamService:
         if not transcript:
             raise NoSpeechDetected("No speech was detected. Please speak clearly and try again.")
 
-        normalized = normalize_language(detected or language_hint or "en")
+        detected_base = detected.lower().split("-")[0] if isinstance(detected, str) else ""
+        if detected_base in self.STT_LANGUAGE_CODES:
+            normalized = detected_base
+        else:
+            inferred = detect_language(transcript)
+            normalized = inferred if inferred != "en" else normalize_language(language_hint)
         return {
             "text": transcript,
             "language": normalized,
@@ -220,8 +226,9 @@ class SarvamService:
             "request_id": payload.get("request_id"),
         }
 
-    def synthesize(self, text: str, language: str) -> dict:
-        language = normalize_language(language)
+    def _tts_fallback(self, text: str, language: str, audio_format: str) -> dict | None:
+        if audio_format not in {"wav", "mp3"}:
+            raise ValueError("Unsupported audio format.")
         if language == "fr":
             return {
                 "success": False,
@@ -242,16 +249,23 @@ class SarvamService:
                 "language": language,
                 "reason": "Sarvam API is not configured.",
             }
+        return None
 
-        language_code = self.TTS_LANGUAGES[language]
-        request_body = {
+    def _tts_payload(self, text: str, language: str, audio_format: str) -> dict:
+        return {
             "text": text,
-            "language_code": language_code,
+            "language_code": self.TTS_LANGUAGES[language],
             "model": self.tts_model,
             "speaker": self.tts_speaker,
-            "output_audio_codec": "wav",
+            "output_audio_codec": audio_format,
             "speech_sample_rate": 22050,
         }
+
+    def synthesize(self, text: str, language: str, audio_format: str = "wav") -> dict:
+        language = normalize_language(language)
+        if fallback := self._tts_fallback(text, language, audio_format):
+            return fallback
+        request_body = self._tts_payload(text, language, audio_format)
 
         try:
             with create_http_client(timeout=60.0) as client:
@@ -288,11 +302,36 @@ class SarvamService:
             "fallback_required": False,
             "provider": "Sarvam Bulbul v4 Flash",
             "language": language,
-            "language_code": language_code,
+            "language_code": self.TTS_LANGUAGES[language],
             "audio_base64": audios[0],
-            "mime_type": "audio/wav",
+            "mime_type": "audio/mpeg" if audio_format == "mp3" else "audio/wav",
             "request_id": payload.get("request_id"),
         }
+
+    def open_speech_stream(self, text: str, language: str) -> httpx.Response | dict:
+        """Open one MP3 synthesis stream without buffering the audio in memory."""
+        language = normalize_language(language)
+        if fallback := self._tts_fallback(text, language, "mp3"):
+            return fallback
+        payload = self._tts_payload(text, language, "mp3")
+        payload["output_audio_bitrate"] = "96k"
+        with create_http_client(timeout=60.0) as client:
+            request = client.build_request(
+                "POST", f"{self.base_url}/text-to-speech/stream",
+                headers={**self._headers(), "Accept": "audio/mpeg"}, json=payload,
+            )
+            response = client.send(request, stream=True)
+        try:
+            if response.status_code >= 400:
+                response.read()
+                _, request_id = self._error_message(response)
+                raise SarvamAPIError("Sarvam rejected the streaming speech request.", response.status_code, request_id)
+            if response.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "audio/mpeg":
+                raise SarvamAPIError("Sarvam returned an unexpected audio format.")
+            return response
+        except Exception:
+            response.close()
+            raise
 
 
 sarvam_service = SarvamService()

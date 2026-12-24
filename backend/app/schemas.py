@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -33,6 +33,7 @@ class QueryResponse(BaseModel):
 class TTSRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2500)
     language: str = "en"
+    audio_format: Literal["wav", "mp3"] | None = None
 
 
 class TranscriptionResponse(BaseModel):

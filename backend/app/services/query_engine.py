@@ -1,5 +1,5 @@
 from sqlalchemy import select, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager
 
 from app.db.models import (
     Customer,
@@ -44,6 +44,7 @@ class QueryEngine:
         claim = db.scalar(
             select(Claim)
             .join(Policy)
+            .options(contains_eager(Claim.policy).load_only(Policy.policy_number))
             .where(Policy.customer_id == customer_id)
             .order_by(Claim.filed_date.desc())
             .limit(1)
@@ -59,6 +60,7 @@ class QueryEngine:
         claims = db.scalars(
             select(Claim)
             .join(Policy)
+            .options(contains_eager(Claim.policy).load_only(Policy.policy_number))
             .where(Policy.customer_id == customer_id)
             .order_by(Claim.filed_date.desc())
         ).all()
@@ -85,6 +87,7 @@ class QueryEngine:
         payments = db.scalars(
             select(PremiumPayment)
             .join(Policy)
+            .options(contains_eager(PremiumPayment.policy).load_only(Policy.policy_number))
             .where(
                 Policy.customer_id == customer_id,
                 PremiumPayment.payment_status == "Due",
@@ -108,6 +111,7 @@ class QueryEngine:
         payments = db.scalars(
             select(PremiumPayment)
             .join(Policy)
+            .options(contains_eager(PremiumPayment.policy).load_only(Policy.policy_number))
             .where(Policy.customer_id == customer_id)
             .order_by(PremiumPayment.due_date.desc())
         ).all()
@@ -130,6 +134,7 @@ class QueryEngine:
         coverage = db.scalars(
             select(Coverage)
             .join(Policy)
+            .options(contains_eager(Coverage.policy).load_only(Policy.policy_number))
             .where(Policy.customer_id == customer_id)
         ).all()
 
@@ -149,6 +154,7 @@ class QueryEngine:
         beneficiaries = db.scalars(
             select(Beneficiary)
             .join(Policy)
+            .options(contains_eager(Beneficiary.policy).load_only(Policy.policy_number))
             .where(Policy.customer_id == customer_id)
         ).all()
 
@@ -167,6 +173,7 @@ class QueryEngine:
         transactions = db.scalars(
             select(PolicyTransaction)
             .join(Policy)
+            .options(contains_eager(PolicyTransaction.policy).load_only(Policy.policy_number))
             .where(Policy.customer_id == customer_id)
             .order_by(PolicyTransaction.transaction_date.desc())
         ).all()

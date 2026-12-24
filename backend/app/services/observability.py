@@ -2,12 +2,31 @@ import logging
 import uuid
 import hashlib
 import hmac
+import os
+import ssl
 from contextlib import contextmanager, nullcontext
 from typing import Any, Optional
 
-from app.config import settings
+from app.config import BACKEND_DIR, settings
 
 logger = logging.getLogger("insureai")
+
+_OTEL_TRACE_CERTIFICATE = "OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE"
+
+
+def _trusted_context() -> ssl.SSLContext:
+    """Trust the OS certificate store as well as Python's bundled CA roots."""
+    import certifi
+
+    context = ssl.create_default_context(cafile=certifi.where())
+    context.load_default_certs()
+    # Preserve explicit corporate or self-hosted certificate configuration.
+    for variable in ("SSL_CERT_FILE", _OTEL_TRACE_CERTIFICATE, "OTEL_EXPORTER_OTLP_CERTIFICATE"):
+        if path := os.environ.get(variable):
+            context.load_verify_locations(cafile=path)
+    if directory := os.environ.get("SSL_CERT_DIR"):
+        context.load_verify_locations(capath=directory)
+    return context
 
 
 class _SafeContext:
@@ -41,6 +60,8 @@ class Observability:
     def __init__(self):
         self.enabled = False
         self.client = None
+        self._http_client = None
+        self._trust_bundle = None
 
         if not settings.LANGFUSE_ENABLED:
             logger.info("[Langfuse] Disabled by LANGFUSE_ENABLED=false.")
@@ -55,14 +76,23 @@ class Observability:
             return
 
         try:
+            import httpx
             from langfuse import Langfuse
 
-            self.client = Langfuse(
-                public_key=public_key,
-                secret_key=secret_key,
-                host=host,
-                environment=settings.APP_ENV,
-            )
+            context = _trusted_context()
+            self._http_client = httpx.Client(verify=context, timeout=10.0)
+            # Langfuse's REST client and its OTLP exporter use separate TLS
+            # transports. Set the exporter's trusted CA bundle during SDK
+            # construction, preserving its default auth, batching and headers.
+            with self._export_certificate(context):
+                self.client = Langfuse(
+                    public_key=public_key,
+                    secret_key=secret_key,
+                    base_url=host,
+                    environment=settings.APP_ENV,
+                    httpx_client=self._http_client,
+                    timeout=10,
+                )
             self.enabled = True
             logger.info("[Langfuse] Enabled. Telemetry failures are non-blocking.")
         except Exception as exc:
@@ -70,6 +100,42 @@ class Observability:
             logger.warning("[Langfuse] Initialization failed; continuing without telemetry: %s", exc)
             self.client = None
             self.enabled = False
+            self._close_transport()
+
+    @contextmanager
+    def _export_certificate(self, context: ssl.SSLContext):
+        if os.environ.get(_OTEL_TRACE_CERTIFICATE) or os.environ.get("OTEL_EXPORTER_OTLP_CERTIFICATE"):
+            yield
+            return
+        # Public CA roots only. Keep this runtime file in the ignored log
+        # directory, which is writable even in restricted local environments.
+        directory = BACKEND_DIR / "logs"
+        directory.mkdir(exist_ok=True)
+        certificate = directory / f"langfuse-trust-{uuid.uuid4().hex}.pem"
+        self._trust_bundle = certificate
+        certificate.write_text("".join(ssl.DER_cert_to_PEM_cert(cert)
+                                       for cert in context.get_ca_certs(binary_form=True)), encoding="ascii")
+        previous = os.environ.get(_OTEL_TRACE_CERTIFICATE)
+        os.environ[_OTEL_TRACE_CERTIFICATE] = str(certificate)
+        try:
+            yield
+        finally:
+            # The SDK exporter captures the certificate path at construction.
+            if previous is None:
+                os.environ.pop(_OTEL_TRACE_CERTIFICATE, None)
+            else:
+                os.environ[_OTEL_TRACE_CERTIFICATE] = previous
+
+    def _close_transport(self):
+        try:
+            if self._http_client is not None:
+                self._http_client.close()
+                self._http_client = None
+            if self._trust_bundle is not None:
+                self._trust_bundle.unlink(missing_ok=True)
+                self._trust_bundle = None
+        except Exception as exc:
+            logger.debug("[Langfuse] Transport cleanup failed: %s", type(exc).__name__)
 
     def log_event(self, name: str, data: Optional[dict[str, Any]] = None):
         if not self.enabled or self.client is None:
@@ -106,6 +172,7 @@ class Observability:
                 self.client.shutdown()
             except Exception as exc:
                 logger.debug("[Langfuse] Shutdown failed and was ignored: %s", exc)
+        self._close_transport()
 
     @contextmanager
     def trace_query(self, request_id: str, customer_number: str, question_length: int):
@@ -180,7 +247,7 @@ def log_insurance_query(
 ):
     data = {
         "request_id": request_id,
-        "customer": customer,
+        "customer_hash": hmac.new(settings.SECRET_KEY.encode(), customer.encode(), hashlib.sha256).hexdigest()[:24],
         "intent": intent,
         "language": language,
         "duration_ms": round(duration_ms, 2),

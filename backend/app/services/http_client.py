@@ -6,7 +6,10 @@ DISABLE_SSL_VERIFY=true in backend/.env for that local environment only.
 The secure default is certificate verification enabled.
 """
 
+import atexit
 import logging
+from contextlib import contextmanager
+from threading import Lock
 import httpx
 
 from app.config import settings
@@ -37,3 +40,31 @@ def create_http_client(*, timeout: float = 45.0) -> httpx.Client:
         timeout=httpx.Timeout(timeout),
         follow_redirects=True,
     )
+
+
+# HTTPX clients are thread-safe and retain connections for subsequent requests.
+_shared_clients: dict[tuple[float, bool], httpx.Client] = {}
+_client_lock = Lock()
+
+
+def shared_http_client(*, timeout: float = 45.0) -> httpx.Client:
+    key = (timeout, ssl_verification_enabled())
+    with _client_lock:
+        client = _shared_clients.get(key)
+        if client is None or client.is_closed:
+            client = create_http_client(timeout=timeout)
+            _shared_clients[key] = client
+        return client
+
+
+@contextmanager
+def pooled_http_client(*, timeout: float = 45.0):
+    yield shared_http_client(timeout=timeout)
+
+
+@atexit.register
+def close_shared_http_clients():
+    with _client_lock:
+        for client in _shared_clients.values():
+            client.close()
+        _shared_clients.clear()

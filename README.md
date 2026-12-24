@@ -514,6 +514,8 @@ The frontend is an original InsureAI design inspired by common enterprise health
 
 Set `LANGFUSE_ENABLED=true`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and `LANGFUSE_BASE_URL` in `backend/.env`, then restart the API. Use the URL for your Langfuse region or self-hosted instance. The backend uses Langfuse Python SDK 5.3.0 and flushes pending traces on shutdown.
 
+On Windows, the Langfuse REST client and OpenTelemetry exporter use the operating system's trusted certificates together with Python's bundled CA certificates. This supports corporate HTTPS interception when its CA is installed in the system trust store. Certificate verification stays enabled for Langfuse. An explicitly configured `OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE` or `OTEL_EXPORTER_OTLP_CERTIFICATE` is respected. When automatically generated, the public CA bundle is stored temporarily in the ignored backend logs directory and removed after tracing shuts down. Select the configured project, environment `local`, and a recent time range in the Langfuse dashboard when checking demo traces.
+
 Each `/api/query` call creates one `answer-insurance-question` trace with nested intent, retrieval, composition, and optional NVIDIA generation observations. The response `trace_id` is the Langfuse trace ID when tracing is enabled; `request_id` remains available for local log correlation. The generation records the model and token counts when the provider returns usage. Traces use a pseudonymous user ID and include only lengths, intent, language, record counts, and timing. Customer questions, answers, policy data, and credentials are not exported to Langfuse.
 
 ## Running Tests

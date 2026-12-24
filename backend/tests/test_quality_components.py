@@ -208,6 +208,79 @@ def test_generate_response_rejects_implausible_llm_language(monkeypatch):
     assert "HLT-2026-1001" in result["answer"]
 
 
+@pytest.mark.parametrize("text, language", [
+    ("మీరు HLT-2026-1001 నించి ₹5,000 పొందుతారు.", "te"),
+    ("మీ పాలసీ فعال ఉంది.", "te"),
+    ("మీ ప్రీమియం ₹5,000 ಆಗಿದೆ.", "te"),
+    ("आपका दावा Under Review है।", "hi"),
+    ("உங்கள் பாலிசி Active நிலையில் உள்ளது.", "ta"),
+    ("Votre déclaration est Under Review.", "fr"),
+])
+def test_rejects_mixed_or_awkward_generated_prose(text, language):
+    assert not _is_plausibly_in_language(text, language, {"HLT-2026-1001"})
+
+
+def test_wrong_monetary_amount_uses_grounded_fallback(monkeypatch):
+    monkeypatch.setattr("app.services.response.generate_grounded_response",
+                        lambda *args: "Your policy HLT-2026-1001 has a premium of ₹99,000 due on 2027-01-05.")
+    result = generate_response("What premium is due?", "premium_due", [PAYMENT], "en")
+    assert "₹99,000" not in result["answer"]
+    assert "₹5,000" in result["answer"]
+
+
+def test_exact_proper_names_are_allowed_in_native_response():
+    assert _is_plausibly_in_language("మీ HealthSecure Plus పాలసీ (HLT-2026-1001) అమల్లో ఉంది.", "te",
+                                     {"HealthSecure Plus", "HLT-2026-1001"})
+
+
+def test_claim_amount_cannot_be_relabelled_as_premium(monkeypatch):
+    malformed = "CLM-2026-4001 పరిశీలనలో ఉంది. 75,000 రూ. ప్రీమియం చెల్లించాల్సినది."
+    monkeypatch.setattr("app.services.response.generate_grounded_response", lambda *args: malformed)
+    answer = generate_response("నా తాజా క్లెయిమ్ స్థితి ఏమిటి?", "latest_claim", CLAIM, "te")["answer"]
+    assert "₹75,000" in answer
+    assert "పరిశీలనలో ఉంది" in answer
+    assert "ప్రీమియం" not in answer
+
+
+def test_currency_parser_keeps_following_year_separate():
+    from decimal import Decimal
+    from app.services.response import _currency_values
+
+    assert _currency_values("₹4,750 2027 జనవరి 5 నాటికి చెల్లించాలి.") == {Decimal("4750")}
+    assert _currency_values("₹1 000 000 et ₹2,50,000") == {Decimal("1000000"), Decimal("250000")}
+
+
+@pytest.mark.parametrize("question,language,bad_answer", [
+    ("Explain my policy extentivity.", "en", "Your health policy HLT-2026-1001 covers medical claims up to ₹75,000."),
+    ("पॉलिसी एक्सटेंटिविटी क्या है?", "hi", "पॉलिसी एक्सटेंटिविटी का मतलब है कि बीमा कंपनी ने आपकी सुरक्षा बढ़ा दी है।"),
+])
+def test_activity_answer_rejects_invented_coverage(monkeypatch, question, language, bad_answer):
+    from unittest.mock import Mock
+    from app.services.multiligual_response import localize_date
+
+    generate = Mock(return_value=bad_answer)
+    monkeypatch.setattr("app.services.response.generate_grounded_response", generate)
+    result = generate_response(question, "transactions", [TRANSACTION], language)
+    assert result["answer"] != bad_answer
+    assert localize_date(TRANSACTION["transaction_date"], language) in result["answer"]
+    assert result["structured"]["kind"] == "transaction_list"
+    generate.assert_called_once()
+
+
+def test_reference_preserves_claim_facts_and_keeps_other_details():
+    from app.services.llm import _prompt_data
+
+    structured = _structured("latest_claim", CLAIM, "te")
+    reference = _fallback("latest_claim", CLAIM, "te")
+    facts = _prompt_data(structured, "latest_claim", "te", reference)
+    assert "₹75,000" in facts["reference_answer"]
+    assert "పరిశీలనలో ఉంది" in facts["reference_answer"]
+    assert facts["items"][0]["filed_date"] == "2026 నవంబర్ 4"
+    assert "amount_claimed" not in facts["items"][0]
+    assert structured["items"][0]["status"] == "Under Review"
+    assert structured["items"][0]["filed_date"] == "2026-11-04"
+
+
 # ---------------------------------------------------------------------------
 # HTTP / NVIDIA / observability coverage
 # ---------------------------------------------------------------------------
@@ -351,6 +424,28 @@ def test_sarvam_stt_success_and_language_hint(monkeypatch):
     assert fake.calls[0][1]["files"]["file"] == ("recording.webm", b"audio", "audio/webm")
 
 
+def test_voice_uses_native_keyterms_and_detected_language(monkeypatch):
+    from app.services.voice import VoiceService
+
+    service = SarvamService()
+    service.api_key = "demo-key"
+    fake = FakeClient(FakeResponse(payload={"transcript": "నా ప్రీమియం ఎంత?", "language_code": "te-IN"}))
+    monkeypatch.setattr("app.services.sarvam_service.create_http_client", lambda **kwargs: fake)
+    monkeypatch.setattr("app.services.voice.sarvam_service", service)
+    result = VoiceService().transcribe(b"audio", language="te")
+    assert result["language"] == "te"
+    assert len(fake.calls) == 1
+    assert "ప్రీమియం" in json.loads(fake.calls[0][1]["data"]["keyterms"])
+
+
+def test_unknown_provider_language_uses_transcript_script(monkeypatch):
+    service = SarvamService()
+    service.api_key = "demo-key"
+    fake = FakeClient(FakeResponse(payload={"transcript": "నా ప్రీమియం ఎంత?", "language_code": "unknown"}))
+    monkeypatch.setattr("app.services.sarvam_service.create_http_client", lambda **kwargs: fake)
+    assert service.transcribe(b"audio", "recording.wav", "en")["language"] == "te"
+
+
 def test_sarvam_stt_validation_and_error_payloads(monkeypatch):
     service = SarvamService()
     service.api_key = ""
@@ -395,6 +490,12 @@ def test_sarvam_tts_fallback_validation_and_success(monkeypatch):
     result = service.synthesize("hello", "en")
     assert result["success"] is True
     assert result["language_code"] == "en-IN"
+    assert result["mime_type"] == "audio/wav"
+    assert fake.calls[0][1]["json"]["output_audio_codec"] == "wav"
+
+    compressed = service.synthesize("hello", "en", "mp3")
+    assert compressed["mime_type"] == "audio/mpeg"
+    assert fake.calls[-1][1]["json"]["output_audio_codec"] == "mp3"
 
     fake = FakeClient(FakeResponse(400, {"detail": "bad tts", "request_id": "R3"}))
     monkeypatch.setattr("app.services.sarvam_service.create_http_client", lambda **kwargs: fake)
